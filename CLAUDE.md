@@ -2,9 +2,9 @@
 
 PWA zum Erfassen von ETF-Käufen (SPYI.DE) mit Kursverlauf. Alles liegt in `index.html` (Vanilla-JS, kein Build).
 
-- Daten der Nutzer: localStorage-Key `astilla.v1` (Objekt `S` mit `settings`, `cache`, `usage`, `log`).
+- Daten der Nutzer: localStorage-Key `astilla.v1` (Objekt `S` mit `settings`, `cache`, `log`).
 - Kurse: `.github/workflows/quotes.yml` startet `scripts/fetch-quotes.mjs` und schreibt `quotes.json`. Quellen: Yahoo (von GitHub oft gesperrt), Alpha Vantage (Verlauf, 1 Tag verzögert), justETF (aktueller Kurs).
-- Die App lädt `quotes.json` aus dem Repo; der Knopf „Abruf auf GitHub anstoßen“ startet den Workflow mit einem Token, das nur auf dem Gerät bleibt.
+- Die App lädt nur `quotes.json` aus dem Repo; der Knopf (Einstellungen → Kurse) „Abruf auf GitHub anstoßen“ startet den Workflow mit einem Token, das nur auf dem Gerät bleibt.
 
 ## Team
 
