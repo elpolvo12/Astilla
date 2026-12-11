@@ -773,8 +773,8 @@ function banner() {
 }
 function title(t) {
   const st = S.settings, c = S.cache;
-  const when = c.at ? stamp(c.at) : c.fetched ? parseD(c.fetched).toLocaleDateString('de-DE') : '';
-  return '<h1>' + esc(t) + '</h1><div class="sub">' + esc(st.name || st.sym.yahoo || st.sym.alpha || st.sym.twelve || 'Noch kein ETF gewählt') + (when ? ' · Stand ' + when : '') + (staleData() ? ' <span style="color:var(--orange);font-weight:600">· Daten alt</span>' : '') + '</div>';
+  const when = (c.checkedAt || c.at) ? stamp(c.checkedAt || c.at) : c.fetched ? parseD(c.fetched).toLocaleDateString('de-DE') : '';
+  return '<h1>' + esc(t) + '</h1><div class="sub">' + esc(st.name || st.sym.yahoo || st.sym.alpha || st.sym.twelve || 'Noch kein ETF gewählt') + (when ? ' · abgerufen ' + when : '') + (staleData() ? ' <span style="color:var(--orange);font-weight:600">· Daten alt</span>' : '') + '</div>';
 }
 
 function checkRows(a) {
@@ -792,7 +792,8 @@ function limitCard() {
   const src = c.source ? PROV[c.source].name + (c.via ? ' (über ' + c.via + ')' : '') : '–';
   let rows =
     '<div class="row"><span class="k">Aktuelle Quelle</span><span class="v strong">' + esc(src) + '</span></div>' +
-    '<div class="row"><span class="k">Zuletzt aktualisiert</span><span class="v strong">' + (c.at ? stamp(c.at) : '–') + '</span></div>' +
+    '<div class="row"><span class="k">Zuletzt abgerufen</span><span class="v strong">' + ((c.checkedAt || c.at) ? stamp(c.checkedAt || c.at) : '–') + '</span></div>' +
+    (c.source === 'repo' && c.at ? '<div class="row"><span class="k">Kursdatei erstellt<small>Die Automatik schreibt nur bei neuen Kursen</small></span><span class="v strong">' + stamp(c.at) + '</span></div>' : '') +
     '<div class="row"><span class="k">Modus</span><span class="v strong">' + (st.provider === 'auto' ? 'Automatisch' : esc(PROV[st.provider].name)) + '</span></div>';
   if (st.keys.alpha) {
     rows += '<div class="row"><span class="k">Alpha Vantage heute<small>Zähler nur für dieses Gerät</small></span><span class="v strong">' + n + ' von ' + FREE_LIMIT + '</span></div>' +
