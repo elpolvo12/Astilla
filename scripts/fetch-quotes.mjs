@@ -1,11 +1,45 @@
 // Holt Kurse und schreibt sie nach quotes.json. Läuft per GitHub-Automatik (kein Browser, keine CORS-Sperre).
-// Quellen der Reihe nach: Yahoo Finance, Stooq, optional Alpha Vantage (Secret ALPHA_KEY).
+// Quellen der Reihe nach: Yahoo Finance, Stooq (beide oft gesperrt), optional Alpha Vantage (Secret ALPHA_KEY, höchstens 1 Abruf pro Tag und Symbol).
+// Zusätzlich legt justETF den aktuellen Kurs auf die Tagesreihe. Die Wochenreihe wird bei jedem Lauf aus den Tageskursen abgeleitet.
 import fs from 'node:fs';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const pad = n => String(n).padStart(2, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clip = s => String(s).replace(/\s+/g, ' ').slice(0, 100);
+const MAX_DAILY = 400, MAX_WEEKLY = 110;
+
+/* Montag der Kalenderwoche (ISO) als Schlüssel; Wochen laufen Mo-Fr, Wochenende gehört zur selben Woche. */
+const weekKey = d => {
+  const t = new Date(d + 'T12:00:00Z');
+  t.setUTCDate(t.getUTCDate() - (t.getUTCDay() + 6) % 7);
+  return t.toISOString().slice(0, 10);
+};
+/* Wochenreihe: bestehende Wochen behalten, Wochen die `daily` abdeckt, werden mit dem letzten Tageskurs der Woche
+   (Datum = letzter Handelstag, wie bei Alpha Vantage) überschrieben. Die laufende Woche zählt mit. */
+function mergeWeekly(base, daily) {
+  const m = new Map();
+  for (const e of base || []) m.set(weekKey(e.d), e);
+  for (const e of daily || []) m.set(weekKey(e.d), { d: e.d, c: e.c }); /* daily ist aufsteigend, der letzte Tag der Woche gewinnt */
+  return splitAdjust([...m.values()].sort((a, b) => (a.d < b.d ? -1 : 1))).slice(-MAX_WEEKLY);
+}
+/* Aktiensplit (z. B. 258 → 10,32 im Feb. 2026, Verhältnis 1:25): ältere Werte durch das ganzzahlige Verhältnis teilen. */
+function splitAdjust(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const r = list[i - 1].c / list[i].c, n = Math.round(r);
+    if (n >= 3 && Math.abs(r / n - 1) < 0.1) {
+      for (let j = 0; j < i; j++) list[j] = { d: list[j].d, c: +(list[j].c / n).toFixed(4) };
+    }
+  }
+  return list;
+}
+/* Tagesreihe: neue Werte überschreiben gleiche Tage, ältere bleiben erhalten. */
+function mergeDaily(base, fresh) {
+  const m = new Map();
+  for (const e of base || []) m.set(e.d, e);
+  for (const e of fresh) m.set(e.d, e);
+  return [...m.values()].sort((a, b) => (a.d < b.d ? -1 : 1));
+}
 
 /* ---------- Yahoo ---------- */
 async function yahooJSON(path) {
@@ -87,17 +121,18 @@ async function fromAlpha(want) {
     try { return await alphaSeries(sym, fn, extra); }
     catch (e) { if (!/spreading|per second/i.test(e.message)) throw e; await sleep(8000); return await alphaSeries(sym, fn, extra); }
   };
-  const daily = await get('TIME_SERIES_DAILY', '&outputsize=compact');
-  /* Wochenkurse nur neu holen, wenn es einen neuen Tageskurs gibt. Spart Anfragen. */
+  const fresh = await get('TIME_SERIES_DAILY', '&outputsize=compact');
+  /* Wochenreihe wird aus den Tageskursen abgeleitet (siehe Ablauf). Die Alpha-Wochenabfrage nur, wenn noch keine Wochenreihe da ist. */
   const old = out.symbols[want.symbol];
   let weekly;
-  if (old && old.weekly && old.weekly.length > 31 && old.daily && old.daily.length && old.daily[old.daily.length - 1].d === daily[daily.length - 1].d) {
+  if (old && old.weekly && old.weekly.length > 31) {
     weekly = old.weekly;
   } else {
     await sleep(2000);
-    weekly = (await get('TIME_SERIES_WEEKLY')).slice(-110);
+    weekly = (await get('TIME_SERIES_WEEKLY')).slice(-MAX_WEEKLY);
   }
-  return { name: want.symbol, currency: want.currency || '', liveTime: 0, daily, weekly };
+  /* lastClose: letzter echter Schlusskurs (ohne justETF-Punkte), steuert die Lückenprüfung. */
+  return { name: want.symbol, currency: want.currency || '', liveTime: 0, daily: mergeDaily(old && old.daily, fresh), weekly, lastClose: fresh[fresh.length - 1].d };
 }
 
 /* ---------- justETF: aktueller Kurs (ohne Schlüssel), wird auf die Tagesreihe gelegt ---------- */
@@ -119,27 +154,33 @@ try { out = JSON.parse(fs.readFileSync('quotes.json', 'utf8')); } catch (e) {}
 out.symbols = out.symbols || {};
 
 /* Yahoo und Stooq werden bei jedem Lauf gefragt (liefern den Kurs von heute). Alpha Vantage liefert nur Schlusskurse mit einem Tag Verzug
-   und hat ein Tageslimit: Es wird nur gefragt, wenn die Daten den letzten Handelstag noch nicht enthalten. */
+   und hat ein Tageslimit (25/Tag, der Lauf kommt bis zu 24x am Tag): Es wird nur gefragt, wenn der Verlauf Lücken hat
+   (zu kurz oder letzter echter Schlusskurs älter als der vorletzte Handelstag) UND heute noch nicht gefragt wurde (Feld alphaAt).
+   justETF-Punkte zählen nicht als Schlusskurs (lastClose bleibt unberührt), blockieren Alpha also nicht dauerhaft. */
+const today = () => new Date().toISOString().slice(0, 10);
 const prevBusinessDay = () => {
   const x = new Date(); x.setUTCHours(12, 0, 0, 0); x.setUTCDate(x.getUTCDate() - 1);
   while (x.getUTCDay() === 0 || x.getUTCDay() === 6) x.setUTCDate(x.getUTCDate() - 1);
   return x.toISOString().slice(0, 10);
 };
-const isCurrent = d => d && d.daily && d.daily.length >= 50 && d.daily[d.daily.length - 1].d >= prevBusinessDay();
+const hasGap = d => !(d && d.daily && d.daily.length >= 50 && d.lastClose && d.lastClose >= prevBusinessDay());
 
 const SOURCES = [['Yahoo', fromYahoo], ['Stooq', fromStooq], ['Alpha Vantage', fromAlpha]];
 let ok = 0, changed = false;
 for (const item of cfg) {
   const want = typeof item === 'string' ? { symbol: item } : item;
-  let data = null;
+  let data = null, alphaTried = false;
   for (const [name, fn] of SOURCES) {
-    if (name === 'Alpha Vantage' && process.env.FORCE !== '1' && isCurrent(out.symbols[want.symbol])) {
-      console.log(want.symbol + ': Alpha Vantage übersprungen, Daten enthalten schon den letzten Handelstag.');
-      continue;
+    if (name === 'Alpha Vantage' && process.env.FORCE !== '1') {
+      const p = out.symbols[want.symbol];
+      if (!hasGap(p)) { console.log(want.symbol + ': Alpha Vantage übersprungen, Verlauf ist vollständig.'); continue; }
+      if (p && p.alphaAt === today()) { console.log(want.symbol + ': Alpha Vantage übersprungen, heute schon gefragt.'); continue; }
     }
+    if (name === 'Alpha Vantage') alphaTried = true;
     try {
       const d = await fn(want);
       if (d.daily.length < 50 || d.weekly.length < 31) throw new Error('Zu wenige Kursdaten (' + d.daily.length + ' Tage, ' + d.weekly.length + ' Wochen)');
+      if (!d.lastClose) d.lastClose = d.daily[d.daily.length - 1].d; /* Yahoo/Stooq: Reihe endet mit dem heutigen bzw. letzten Kurs */
       data = Object.assign(d, { source: name });
       console.log(want.symbol + ': ' + name + ' ok, ' + d.daily.length + ' Tage, ' + d.weekly.length + ' Wochen, letzter Kurs ' + d.daily[d.daily.length - 1].c + ' (' + d.daily[d.daily.length - 1].d + ')');
       break;
@@ -147,6 +188,8 @@ for (const item of cfg) {
   }
   const prev0 = out.symbols[want.symbol];
   if (!data && prev0 && prev0.daily && prev0.daily.length) data = JSON.parse(JSON.stringify(prev0));
+  if (data && prev0 && prev0.alphaAt && !data.alphaAt) data.alphaAt = prev0.alphaAt;
+  if (data && alphaTried) data.alphaAt = today(); /* auch bei Fehlschlag: höchstens ein Abruf pro Tag */
   if (data && !/^Yahoo/.test(data.source)) {
     try {
       const q = await justEtfQuote(want), D = data.daily, L = D[D.length - 1];
@@ -159,8 +202,11 @@ for (const item of cfg) {
   }
   if (data) {
     const prev = out.symbols[want.symbol];
-    const last = a => a && a.daily && a.daily.length ? a.daily[a.daily.length - 1] : null;
-    const same = prev && prev.source === data.source && last(prev) && last(prev).d === last(data).d && last(prev).c === last(data).c;
+    data.weekly = mergeWeekly(((prev && prev.weekly) || []).concat(data.weekly || []), data.daily);
+    data.daily = data.daily.slice(-MAX_DAILY);
+    /* Vergleich unabhängig von Feldreihenfolge; liveTime ändert sich bei jedem Lauf und zählt nicht. */
+    const sig = a => JSON.stringify(['name', 'currency', 'source', 'alphaAt', 'lastClose', 'daily', 'weekly'].map(k => a[k]));
+    const same = prev && sig(prev) === sig(data);
     if (!same) { out.symbols[want.symbol] = data; changed = true; }
     ok++;
   }
