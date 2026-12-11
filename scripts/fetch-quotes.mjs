@@ -100,6 +100,18 @@ async function fromAlpha(want) {
   return { name: want.symbol, currency: want.currency || '', liveTime: 0, daily, weekly };
 }
 
+/* ---------- justETF: aktueller Kurs (ohne Schlüssel), wird auf die Tagesreihe gelegt ---------- */
+async function justEtfQuote(want) {
+  if (!want.isin) throw new Error('keine ISIN');
+  const r = await fetch('https://www.justetf.com/api/etfs/' + want.isin + '/quote?locale=de&currency=' + (want.currency || 'EUR') + '&isin=' + want.isin,
+    { headers: { 'User-Agent': UA, 'Accept-Language': 'de-DE,de;q=0.9' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  const c = j && j.latestQuote && j.latestQuote.raw, d = j && j.latestQuoteDate;
+  if (!isFinite(c) || !/^\d{4}-\d{2}-\d{2}$/.test(d || '')) throw new Error('Unerwartete Antwort');
+  return { d, c };
+}
+
 /* ---------- Ablauf ---------- */
 const cfg = JSON.parse(fs.readFileSync('symbols.json', 'utf8'));
 let out = { updated: '', symbols: {} };
@@ -132,6 +144,18 @@ for (const item of cfg) {
       console.log(want.symbol + ': ' + name + ' ok, ' + d.daily.length + ' Tage, ' + d.weekly.length + ' Wochen, letzter Kurs ' + d.daily[d.daily.length - 1].c + ' (' + d.daily[d.daily.length - 1].d + ')');
       break;
     } catch (e) { console.log(want.symbol + ': ' + name + ' fehlgeschlagen: ' + e.message); }
+  }
+  const prev0 = out.symbols[want.symbol];
+  if (!data && prev0 && prev0.daily && prev0.daily.length) data = JSON.parse(JSON.stringify(prev0));
+  if (data && !/^Yahoo/.test(data.source)) {
+    try {
+      const q = await justEtfQuote(want), D = data.daily, L = D[D.length - 1];
+      if (q.d === L.d) { L.c = q.c; }
+      else if (q.d > L.d) { D.push({ d: q.d, c: q.c }); }
+      if (q.d >= L.d && !/justETF/.test(data.source)) data.source += ' + justETF';
+      data.liveTime = Date.now();
+      console.log(want.symbol + ': justETF aktueller Kurs ' + q.c + ' (' + q.d + ')');
+    } catch (e) { console.log(want.symbol + ': justETF fehlgeschlagen: ' + e.message); }
   }
   if (data) {
     const prev = out.symbols[want.symbol];
