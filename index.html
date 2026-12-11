@@ -239,13 +239,14 @@ function load() {
         if (isDate(s.goal.date)) st.goal.date = s.goal.date;
         if (isFinite(s.goal.rate) && s.goal.rate !== '' && s.goal.rate !== null) st.goal.rate = +s.goal.rate;
       }
+      if (s.adj && typeof s.adj === 'object' && typeof s.adj.shares === 'number' && isFinite(s.adj.shares)) st.adj = { shares: s.adj.shares, at: typeof s.adj.at === 'number' && isFinite(s.adj.at) ? s.adj.at : Date.now() };
       const c = d.cache || {};
       if (Array.isArray(c.daily)) b.cache.daily = c.daily.filter(x => x && isDate(x.d) && x.c > 0);
       if (Array.isArray(c.weekly)) b.cache.weekly = c.weekly.filter(x => x && isDate(x.d) && x.c > 0);
       ['fetched', 'currency'].forEach(k => { if (typeof c[k] === 'string') b.cache[k] = c[k]; });
       ['at', 'checkedAt', 'liveTime'].forEach(k => { if (isFinite(c[k])) b.cache[k] = +c[k]; });
       if (Array.isArray(d.log)) b.log = d.log.filter(e => e && isDate(e.date) && e.price > 0 && e.amount > 0).map((e, i) => Object.assign({}, e, {
-        id: e.id || Date.now() + i, window: String(e.window || 'manual-' + i), shares: e.shares > 0 ? e.shares : e.amount / e.price, firstPrice: e.firstPrice > 0 ? e.firstPrice : e.price }));
+        id: e.id || Date.now() + i, window: String(e.window || 'manual-' + i), shares: e.shares > 0 ? e.shares : e.amount / e.price, firstPrice: e.firstPrice > 0 ? e.firstPrice : e.price, sharesExact: e.sharesExact === true && e.shares > 0 }));
     }
   } catch (e) {}
   return b;
@@ -403,7 +404,7 @@ async function backup() {
   const st = S.settings;
   const data = { app: 'astilla', version: 1, saved: new Date().toISOString(), log: S.log,
     settings: { symbol: st.symbol, name: st.name, budget: st.budget, tolUp: st.tolUp, tolDown: st.tolDown, pullback: st.pullback, theme: st.theme,
-                goal: st.goal, gh: { repo: st.gh.repo } } };
+                goal: st.goal, adj: st.adj || null, gh: { repo: st.gh.repo } } };
   const name = 'astilla-sicherung-' + ds(today()) + '.json';
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   try {
@@ -428,7 +429,7 @@ function restoreFrom(text) {
   if (!d || d.app !== 'astilla' || !Array.isArray(d.log)) { toast('Das ist keine Astilla-Sicherung', 'err'); return; }
   const log = d.log.filter(e => e && isDate(e.date) && e.price > 0 && e.amount > 0).map((e, i) => ({
     id: Number(e.id) || Date.now() + i, date: e.date, window: String(e.window || 'manual-' + i), price: +e.price, amount: +e.amount,
-    shares: e.shares > 0 ? +e.shares : e.amount / e.price, firstPrice: e.firstPrice > 0 ? +e.firstPrice : +e.price }));
+    shares: e.shares > 0 ? +e.shares : e.amount / e.price, firstPrice: e.firstPrice > 0 ? +e.firstPrice : +e.price, sharesExact: e.sharesExact === true && e.shares > 0 }));
   if (!confirm(log.length + ' Käufe aus der Sicherung laden? Deine jetzigen Käufe werden ersetzt.')) return;
   const st = S.settings;
   if (d.settings && typeof d.settings === 'object') {
@@ -438,6 +439,8 @@ function restoreFrom(text) {
     if (sym && !/DEX$/i.test(sym)) st.symbol = sym;
     if (typeof s.name === 'string') st.name = s.name;
     if (['auto', 'light', 'dark'].includes(s.theme)) st.theme = s.theme;
+    if (s.adj && typeof s.adj === 'object' && typeof s.adj.shares === 'number' && isFinite(s.adj.shares)) st.adj = { shares: s.adj.shares, at: typeof s.adj.at === 'number' && isFinite(s.adj.at) ? s.adj.at : Date.now() };
+    else delete st.adj;
     if (s.goal && typeof s.goal === 'object') {
       st.goal.amount = s.goal.amount > 0 ? +s.goal.amount : 0;
       st.goal.date = isDate(s.goal.date) ? s.goal.date : '';
@@ -451,7 +454,7 @@ function restoreFrom(text) {
 /* ---------- Position und Sparziel ---------- */
 function position() {
   if (!S.log.length) return null;
-  const inv = S.log.reduce((s, e) => s + e.amount, 0), sh = S.log.reduce((s, e) => s + e.shares, 0);
+  const inv = S.log.reduce((s, e) => s + e.amount, 0), sh = S.log.reduce((s, e) => s + e.shares, 0) + (S.settings.adj ? S.settings.adj.shares : 0);
   if (!(sh > 0)) return null;
   const last = lastClose();
   const value = last == null ? null : last * sh;
@@ -686,7 +689,7 @@ function logView() {
   sorted.forEach(e => { const k = e.date.slice(0, 7); let m = months.find(x => x.k === k); if (!m) months.push(m = { k, list: [], sum: 0 }); m.list.push(e); m.sum += e.amount; });
   months.forEach(m => {
     h += '<div class="sec">' + monLong(parseD(m.k + '-01')) + ' · ' + num(m.sum, 0) + ' €</div><div class="group">' + m.list.map(e =>
-      '<div class="row"><span class="k">' + parseD(e.date).toLocaleDateString('de-DE') + '<small>' + num(e.price) + ' · ' + num(e.shares, 3) + ' Anteile' + (Math.abs(e.firstPrice - e.price) >= 0.005 ? ' · ' + num((e.firstPrice - e.price) * e.shares, 2) + ' € gespart' : '') + '</small></span>' +
+      '<div class="row" style="cursor:pointer" data-a="edit" data-id="' + esc(e.id) + '"><span class="k">' + parseD(e.date).toLocaleDateString('de-DE') + '<small>' + num(e.price) + ' · ' + num(e.shares, 3) + ' Anteile' + (e.sharesExact ? ' ✓' : '') + (Math.abs(e.firstPrice - e.price) >= 0.005 ? ' · ' + num((e.firstPrice - e.price) * e.shares, 2) + ' € gespart' : '') + '</small></span>' +
       '<span class="v strong" style="white-space:nowrap">' + num(e.amount, 0) + ' €</span><button class="link del" data-a="del" data-id="' + esc(e.id) + '">Löschen</button></div>').join('') + '</div>';
   });
   if (!S.settings.lastBackup) h += '<div class="foot">Tipp: Sichere deine Käufe unter Einstellungen → Daten sichern. Sie liegen nur in diesem Browser.</div>';
@@ -709,6 +712,11 @@ function settingsView() {
       fld('gdate', 'Zieldatum (optional)', g.date, 'type="date"') +
       fld('grate', 'Rendite pro Jahr (%)', g.rate) + '</div>' +
       '<div class="foot">Die Hochrechnung nimmt dein Monatsbudget als monatliche Einzahlung. Annahme, keine Garantie. Zielbetrag leer lassen, um die Karte auszublenden.</div>') +
+    sect('abgleich', 'Depot-Abgleich', '<div class="group">' +
+      '<div class="field"><label for="f-adj">Anteile laut Depot</label><input id="f-adj" inputmode="decimal" placeholder="z. B. 1038,497"></div>' +
+      (st.adj ? '<div class="row"><span class="k">Abgeglichen am ' + stamp(st.adj.at) + '<small>Korrektur ' + (st.adj.shares < 0 ? '−' : '+') + num(Math.abs(st.adj.shares), 3) + ' Anteile</small></span></div>' : '') + '</div>' +
+      '<button class="btn sec2" data-a="adjust">Abgleichen</button>' + (st.adj ? '<button class="btn sec2" data-a="adjclear">Abgleich entfernen</button>' : '') +
+      '<div class="foot">Gleicht die Anteile mit deinem Depot ab. Spätere Käufe kommen normal dazu. Wenn du alte Käufe mit echten Anteilen korrigierst, gleiche danach neu ab.</div>') +
     sect('darstellung', 'Darstellung', '<div class="group">' + seg([['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']], st.theme, 'theme') + '</div>') +
     sect('sichern', 'Daten sichern', '<div class="group">' +
       '<div class="row"><span class="k">Sichern<small>Käufe und Einstellungen als Datei, ohne Token</small></span><button class="link" data-a="backup">Sichern</button></div>' +
@@ -745,26 +753,38 @@ function readSettings() {
 
 /* ---------- Kauf-Formular (Sheet) ---------- */
 function closeSheet() { const el = document.getElementById('sheet'); if (el) el.remove(); }
-function openSheet() {
+let editId = null;
+const fmtSh = v => String(+(+v).toFixed(6)).replace('.', ',');
+function openSheet(id) {
   closeSheet();
+  const ed = id != null ? S.log.find(x => String(x.id) === String(id)) : null;
+  editId = ed ? ed.id : null;
   const win = windowOf(today()), half = S.settings.budget / 2, done = budgetReached();
   const suggest = done ? half : (Math.min(half, Math.max(0, S.settings.budget - monthTotal())) || half), last = lastClose();
   const hint = done ? 'Monatsbudget erreicht: Ein Kauf heute zählt als freiwillig.' : S.log.some(e => e.window === win.key) ? 'In diesem Zeitfenster gibt es schon einen Kauf. Ein Kauf heute ist nicht möglich, frühere Käufe kannst du mit Datum nachtragen.' : '';
   const el = document.createElement('div');
   el.id = 'sheet'; el.className = 'sheet-bg';
-  el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Kauf erfassen"><div class="grab"></div><h2>Kauf erfassen</h2><div class="group">' +
-    '<div class="field"><label for="sd">Datum</label><input id="sd" type="date" value="' + ds(today()) + '" max="' + ds(today()) + '"></div>' +
-    '<div class="field"><label for="sp">Kurs</label><input id="sp" inputmode="decimal" placeholder="z. B. 98,40" value="' + (last == null ? '' : last.toFixed(2)) + '"></div>' +
-    '<div class="field"><label for="sa">Betrag in €</label><input id="sa" inputmode="decimal" placeholder="z. B. 500" value="' + suggest + '"></div></div>' +
-    '<div class="foot" id="shint">' + esc(hint) + '</div>' +
+  el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Kauf erfassen"><div class="grab"></div><h2>' + (ed ? 'Kauf bearbeiten' : 'Kauf erfassen') + '</h2><div class="group">' +
+    '<div class="field"><label for="sd">Datum</label><input id="sd" type="date" value="' + (ed ? ed.date : ds(today())) + '" max="' + ds(today()) + '"></div>' +
+    '<div class="field"><label for="sp">Kurs</label><input id="sp" inputmode="decimal" placeholder="z. B. 98,40" value="' + (ed ? String(ed.price).replace('.', ',') : last == null ? '' : last.toFixed(2)) + '"></div>' +
+    '<div class="field"><label for="sa">Betrag in €</label><input id="sa" inputmode="decimal" placeholder="z. B. 500" value="' + (ed ? String(ed.amount).replace('.', ',') : suggest) + '"></div>' +
+    '<div class="field"><label for="ss">Anteile laut Abrechnung (optional)</label><input id="ss" inputmode="decimal" placeholder="leer = Betrag ÷ Kurs" value="' + (ed && ed.sharesExact ? fmtSh(ed.shares) : '') + '"></div></div>' +
+    '<div class="foot" id="shint">' + esc(ed ? '' : hint) + '</div>' +
     '<div class="foot">Der Kurs ist der zuletzt geladene. Passe ihn an, wenn du anders gekauft hast. Bei einem früheren Datum den damaligen Kaufkurs eintragen.</div>' +
-    '<button class="btn" data-a="savebuy">Speichern</button><button class="btn sec2" data-a="closesheet">Abbrechen</button></div>';
+    '<button class="btn" data-a="savebuy">Speichern</button>' + (ed ? '<button class="btn sec2" data-a="delsheet" style="color:var(--red)">Löschen</button>' : '') + '<button class="btn sec2" data-a="closesheet">Abbrechen</button></div>';
   document.body.appendChild(el);
 }
 function saveBuy() {
   const g = id => (document.getElementById(id) || { value: '' }).value;
   const date = g('sd'), p = pn(g('sp')), amt = pn(g('sa')), t = today();
   if (!isDate(date) || date > ds(t) || !(p > 0) || !(amt > 0)) { toast('Bitte Datum, Kurs und Betrag prüfen', 'err'); return; }
+  const sraw = g('ss').trim(), sv = sraw === '' ? null : Math.round(pn(sraw) * 1e6) / 1e6;
+  if (sv !== null && !(sv > 0)) { toast('Anteile prüfen', 'err'); return; }
+  const ex = sv !== null ? { shares: sv, sharesExact: true } : null;
+  if (editId != null) {
+    const e = S.log.find(x => x.id === editId);
+    if (e) { Object.assign(e, { date, price: p, amount: amt, shares: ex ? ex.shares : amt / p, sharesExact: !!ex }); save(); closeSheet(); render(); toast('Kauf aktualisiert', 'ok'); return; }
+  }
   const id = Date.now();
   let win = 'manual-' + id, first = p;
   if (date === ds(t)) {
@@ -775,7 +795,7 @@ function saveBuy() {
     const f = S.cache.daily.find(x => { const d = parseD(x.d); return d >= w.start && d <= w.end; });
     if (f) first = f.c;
   }
-  S.log.push({ id, date, window: win, price: p, amount: amt, shares: amt / p, firstPrice: first });
+  S.log.push({ id, date, window: win, price: p, amount: amt, shares: ex ? ex.shares : amt / p, firstPrice: first, sharesExact: !!ex });
   save(); closeSheet(); render(); toast('Kauf gespeichert', 'ok');
 }
 
@@ -803,6 +823,15 @@ document.addEventListener('click', async e => {
   if (document.querySelector('#app [data-k]')) readSettings();
   if (a === 'tab') { closeSheet(); view = t.dataset.v; window.scrollTo(0, 0); render(); }
   else if (a === 'sheet') openSheet();
+  else if (a === 'edit') openSheet(t.dataset.id);
+  else if (a === 'delsheet') { if (confirm('Eintrag löschen?')) { S.log = S.log.filter(x => x.id !== editId); save(); closeSheet(); render(); } }
+  else if (a === 'adjust') {
+    const v = pn((document.getElementById('f-adj') || { value: '' }).value);
+    if (!(v > 0)) { toast('Bitte Anteile laut Depot eintragen', 'err'); return; }
+    S.settings.adj = { shares: v - S.log.reduce((s, e) => s + e.shares, 0), at: Date.now() };
+    save(); render(); toast('Abgeglichen', 'ok');
+  }
+  else if (a === 'adjclear') { delete S.settings.adj; save(); render(); toast('Abgleich entfernt', 'ok'); }
   else if (a === 'closesheet') closeSheet();
   else if (a === 'savebuy') saveBuy();
   else if (a === 'backup') await backup();
