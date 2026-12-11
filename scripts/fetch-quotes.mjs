@@ -106,18 +106,14 @@ let out = { updated: '', symbols: {} };
 try { out = JSON.parse(fs.readFileSync('quotes.json', 'utf8')); } catch (e) {}
 out.symbols = out.symbols || {};
 
-/* Alpha Vantage liefert nur Schlusskurse, und zwar mit einem Tag Verzug. Enthalten die Daten schon den letzten Handelstag,
-   gibt es bis zum nächsten Tag nichts Neues. Dann keine Anfrage und keine Änderung, damit Limit und Commit-Liste geschont werden. */
+/* Yahoo und Stooq werden bei jedem Lauf gefragt (liefern den Kurs von heute). Alpha Vantage liefert nur Schlusskurse mit einem Tag Verzug
+   und hat ein Tageslimit: Es wird nur gefragt, wenn die Daten den letzten Handelstag noch nicht enthalten. */
 const prevBusinessDay = () => {
   const x = new Date(); x.setUTCHours(12, 0, 0, 0); x.setUTCDate(x.getUTCDate() - 1);
   while (x.getUTCDay() === 0 || x.getUTCDay() === 6) x.setUTCDate(x.getUTCDate() - 1);
   return x.toISOString().slice(0, 10);
 };
-const isCurrent = d => d && d.source === 'Alpha Vantage' && d.daily && d.daily.length >= 50 && d.daily[d.daily.length - 1].d >= prevBusinessDay();
-if (process.env.FORCE !== '1' && cfg.length && cfg.every(item => isCurrent(out.symbols[(typeof item === 'string' ? { symbol: item } : item).symbol]))) {
-  console.log('Daten sind aktuell (letzter Handelstag ' + prevBusinessDay() + '). Keine Anfrage, keine Änderung.');
-  process.exit(0);
-}
+const isCurrent = d => d && d.daily && d.daily.length >= 50 && d.daily[d.daily.length - 1].d >= prevBusinessDay();
 
 const SOURCES = [['Yahoo', fromYahoo], ['Stooq', fromStooq], ['Alpha Vantage', fromAlpha]];
 let ok = 0, changed = false;
@@ -125,6 +121,10 @@ for (const item of cfg) {
   const want = typeof item === 'string' ? { symbol: item } : item;
   let data = null;
   for (const [name, fn] of SOURCES) {
+    if (name === 'Alpha Vantage' && process.env.FORCE !== '1' && isCurrent(out.symbols[want.symbol])) {
+      console.log(want.symbol + ': Alpha Vantage übersprungen, Daten enthalten schon den letzten Handelstag.');
+      continue;
+    }
     try {
       const d = await fn(want);
       if (d.daily.length < 50 || d.weekly.length < 31) throw new Error('Zu wenige Kursdaten (' + d.daily.length + ' Tage, ' + d.weekly.length + ' Wochen)');
