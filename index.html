@@ -278,17 +278,19 @@ function toast(text, kind, ms) {
 }
 
 /* ---------- Zeitfenster, Budget, Signal ---------- */
+/* Kaufzyklus: vom 15. eines Monats bis zum 15. des Folgemonats */
 function windowOf(d) {
-  const y = d.getFullYear(), m = d.getMonth(), last = new Date(y, m + 1, 0).getDate(), base = ds(d).slice(0, 7);
-  return d.getDate() <= 15
-    ? { key: base + '-A', start: new Date(y, m, 1), end: new Date(y, m, 15) }
-    : { key: base + '-B', start: new Date(y, m, 16), end: new Date(y, m, last) };
+  const y = d.getFullYear(), m = d.getMonth();
+  const start = d.getDate() >= 15 ? new Date(y, m, 15) : new Date(y, m - 1, 15);
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 15);
+  return { key: ds(start), start, end };
 }
-function monthTotal() {
-  const key = ds(today()).slice(0, 7);
-  return S.log.reduce((s, e) => s + (String(e.date).slice(0, 7) === key ? e.amount : 0), 0);
+function cycleTotal() {
+  const w = windowOf(today()), a = ds(w.start), b = ds(w.end);
+  return S.log.reduce((s, e) => s + (e.date >= a && e.date <= b ? e.amount : 0), 0);
 }
-const budgetReached = () => monthTotal() >= S.settings.budget - 0.5;
+const budgetReached = () => cycleTotal() >= S.settings.budget - 0.5;
+const inMinus = () => { const p = position(); return !!(p && p.pl != null && p.pl < 0); };
 
 function sma(arr, n, i) {
   if (i < n - 1) return null;
@@ -329,17 +331,17 @@ const lastClose = () => (S.cache.daily.length ? S.cache.daily[S.cache.daily.leng
 
 function status(a) {
   const t = today(), win = windowOf(t);
-  const bought = S.log.find(e => e.window === win.key);
   const lastDay = ds(t) === ds(win.end);
   if (budgetReached()) {
-    const sumTxt = num(monthTotal(), 0) + ' von ' + num(S.settings.budget, 0) + ' €';
+    const sumTxt = num(cycleTotal(), 0) + ' von ' + num(S.settings.budget, 0) + ' €';
+    if (inMinus() && !staleData())
+      return { short: 'Nachkauf möglich', color: 'orange', title: 'Im Minus nachkaufen', text: 'Du hast ' + sumTxt + ' gekauft. Weil du im Minus bist, darfst du zusätzlich nachkaufen.' };
     if (a && !staleData() && a.green)
       return { short: 'Optional', color: 'green', title: 'Budget erreicht, Kauf optional',
-               text: 'Diesen Monat hast du schon ' + sumTxt + ' gekauft. Das Signal steht trotzdem auf Kaufen. Du kannst zusätzlich kaufen, musst aber nicht.' };
+               text: 'In diesem Zyklus hast du schon ' + sumTxt + ' gekauft. Das Signal steht trotzdem auf Kaufen. Du kannst zusätzlich kaufen, musst aber nicht.' };
     return { short: 'Budget erreicht', color: 'blue', title: 'Monatsbudget erreicht',
-             text: 'Diesen Monat hast du ' + sumTxt + ' gekauft. Kein Zwangskauf mehr. Ein Kauf wäre nur freiwillig, wenn das Signal auf Kaufen springt.' };
+             text: 'In diesem Zyklus hast du ' + sumTxt + ' gekauft. Kein Zwangskauf mehr. Ein Kauf wäre nur freiwillig, wenn das Signal auf Kaufen springt.' };
   }
-  if (bought) return { short: 'Erledigt', color: 'blue', title: 'Erledigt', text: 'In diesem Zeitfenster hast du schon gekauft.' };
   if (busy && !a) return { short: 'Lädt …', color: 'blue', title: 'Lädt Kurse …', text: 'Einen Moment bitte.' };
   if (lastDay && (!a || staleData()))
     return { short: 'Heute kaufen', color: 'orange', title: 'Letzter Tag',
@@ -608,9 +610,8 @@ function notice() {
 function overviewView() {
   const st = S.settings, a = analyze(), s = status(a), t = today(), win = windowOf(t), pos = position();
   const days = Math.round((win.end - t) / DAY);
-  const bought = S.log.find(e => e.window === win.key);
-  const half = st.budget / 2, mSum = monthTotal(), done = budgetReached(), remaining = Math.max(0, st.budget - mSum), suggest = Math.min(half, remaining) || half;
-  const winText = win.start.getDate() + '.–' + win.end.getDate() + '. ' + monShort(win.end);
+  const mSum = cycleTotal(), done = budgetReached(), remaining = Math.max(0, st.budget - mSum), suggest = remaining;
+  const winText = 'bis ' + win.end.getDate() + '. ' + monShort(win.end);
   let h = pageHead('Übersicht', refreshBtn()) + notice();
 
   /* Depot */
@@ -630,11 +631,11 @@ function overviewView() {
   /* Nächster Kauf */
   h += '<div class="sec">Nächster Kauf</div><div class="group">' +
     '<div class="row"><span class="k">' + winText + '<small>' + (days > 0 ? 'noch ' + days + (days === 1 ? ' Tag' : ' Tage') : 'heute letzter Tag') + '</small></span>' + pillOf(s) + '</div>' +
-    (done || bought ? '' : '<div class="row"><span class="k">Vorgeschlagener Betrag<small>' + (suggest < half ? 'Rest bis zum Monatsbudget' : 'Hälfte des Monatsbudgets') + '</small></span><span class="v strong">' + num(suggest, 0) + ' €</span></div>') +
+    (remaining <= 0 ? '' : '<div class="row"><span class="k">Vorgeschlagener Betrag<small>Rest im Zyklus</small></span><span class="v strong">' + num(suggest, 0) + ' €</span></div>') +
     '<div class="row"><span class="k"><small style="margin:0">' + esc(s.text) + '</small></span></div></div>';
 
   /* Monatsbudget */
-  h += '<div class="sec">Monatsbudget</div><div class="group"><div class="row"><span class="k">Diesen Monat gekauft</span><span class="v strong" style="color:var(--' + (done ? 'green' : 'label') + ')">' + num(mSum, 0) + ' von ' + num(st.budget, 0) + ' €</span></div>' +
+  h += '<div class="sec">Budget im Zyklus</div><div class="group"><div class="row"><span class="k">Im Zyklus gekauft</span><span class="v strong" style="color:var(--' + (done ? 'green' : 'label') + ')">' + num(mSum, 0) + ' von ' + num(st.budget, 0) + ' €</span></div>' +
     '<div class="row bar-row"><div class="bar"><i style="width:' + Math.min(100, st.budget ? mSum / st.budget * 100 : 0) + '%"></i></div></div></div>';
 
   /* Sparziel */
@@ -704,7 +705,7 @@ function settingsView() {
   const sect = (id, title, inner) => '<details class="sect" data-id="' + id + '"' + (openSec[id] ? ' open' : '') + '><summary class="sec">' + title + '</summary>' + inner + '</details>';
   return pageHead('Einstellungen') +
     sect('strategie', 'Strategie', '<div class="group">' +
-      fld('bud', 'Budget pro Monat (€)', st.budget) + fld('tu', 'Toleranz über 20er-Linie (%)', st.tolUp) +
+      fld('bud', 'Budget pro Zyklus, 15. bis 15. (€)', st.budget) + fld('tu', 'Toleranz über 20er-Linie (%)', st.tolUp) +
       fld('td', 'Toleranz unter 20er-Linie (%)', st.tolDown) + fld('pb', 'Mind. Rücksetzer (%)', st.pullback) + '</div>' +
       '<div class="foot">Änderungen werden sofort gespeichert.</div>') +
     sect('ziel', 'Sparziel', '<div class="group">' +
@@ -759,9 +760,9 @@ function openSheet(id) {
   closeSheet();
   const ed = id != null ? S.log.find(x => String(x.id) === String(id)) : null;
   editId = ed ? ed.id : null;
-  const win = windowOf(today()), half = S.settings.budget / 2, done = budgetReached();
-  const suggest = done ? half : (Math.min(half, Math.max(0, S.settings.budget - monthTotal())) || half), last = lastClose();
-  const hint = done ? 'Monatsbudget erreicht: Ein Kauf heute zählt als freiwillig.' : S.log.some(e => e.window === win.key) ? 'In diesem Zeitfenster gibt es schon einen Kauf. Ein Kauf heute ist nicht möglich, frühere Käufe kannst du mit Datum nachtragen.' : '';
+  const done = budgetReached(), rest = Math.max(0, S.settings.budget - cycleTotal());
+  const suggest = done ? '' : rest, last = lastClose();
+  const hint = done ? (inMinus() ? 'Budget erreicht. Weil du im Minus bist, ist ein Nachkauf erlaubt.' : 'Budget im Zyklus erreicht. Ein Kauf ist nur im Minus erlaubt.') : 'Noch ' + num(rest, 0) + ' € im Zyklus bis zum 15. des nächsten Monats.';
   const el = document.createElement('div');
   el.id = 'sheet'; el.className = 'sheet-bg';
   el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Kauf erfassen"><div class="grab"></div><h2>' + (ed ? 'Kauf bearbeiten' : 'Kauf erfassen') + '</h2><div class="group">' +
@@ -787,11 +788,14 @@ function saveBuy() {
   }
   const id = Date.now();
   let win = 'manual-' + id, first = p;
+  const w = windowOf(t);
+  if (date >= ds(w.start) && date <= ds(t)) {
+    const rest = Math.max(0, S.settings.budget - cycleTotal());
+    if (amt <= rest + 0.5) win = 'cyc-' + id;
+    else if (inMinus()) win = 'korr-' + id;
+    else { toast(rest > 0.5 ? 'Im Zyklus bleiben nur ' + num(rest, 0) + ' €. Mehr ist nur im Minus erlaubt.' : 'Budget erreicht. Nachkauf nur im Minus.', 'err'); return; }
+  }
   if (date === ds(t)) {
-    const w = windowOf(t);
-    if (budgetReached()) win = 'extra-' + id;
-    else if (S.log.some(e => e.window === w.key)) { toast('Für dieses Fenster gibt es schon einen Kauf', 'err'); return; }
-    else win = w.key;
     const f = S.cache.daily.find(x => { const d = parseD(x.d); return d >= w.start && d <= w.end; });
     if (f) first = f.c;
   }
