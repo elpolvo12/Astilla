@@ -673,7 +673,8 @@ function marketView() {
     '<div class="row"><span class="k">Stand der Kursdatei</span><span class="v strong">' + (c.at ? stamp(c.at) : '–') + '</span></div>' +
     '<div class="row"><span class="k">Letzter Kurs</span><span class="v strong">' + (c.daily.length ? lastDataDate() : '–') + '</span></div>' +
     '<div class="row"><span class="k">Zuletzt abgerufen</span><span class="v strong">' + (c.checkedAt ? stamp(c.checkedAt) : '–') + '</span></div>' +
-    '<div class="row"><span class="k">Quelle</span><span class="v strong">Kursdatei (GitHub)</span></div></div>';
+    '<div class="row"><span class="k">Quelle</span><span class="v strong">Kursdatei (GitHub)</span></div></div>' +
+    (S.settings.gh.token ? '<button class="btn sec2" data-a="dispatch">Abruf auf GitHub anstoßen</button>' : '');
   return h;
 }
 
