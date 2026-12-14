@@ -335,7 +335,7 @@ function status(a) {
   if (budgetReached()) {
     const sumTxt = num(cycleTotal(), 0) + ' von ' + num(S.settings.budget, 0) + ' €';
     if (inMinus() && !staleData())
-      return { short: 'Nachkauf möglich', color: 'orange', title: 'Im Minus nachkaufen', text: 'Du hast ' + sumTxt + ' gekauft. Weil du im Minus bist, darfst du zusätzlich nachkaufen.' };
+      return { short: 'Nachkauf', color: 'orange', title: 'Im Minus nachkaufen', text: 'Du hast ' + sumTxt + ' gekauft. Weil du im Minus bist, darfst du zusätzlich nachkaufen.' };
     if (a && !staleData() && a.green)
       return { short: 'Optional', color: 'green', title: 'Budget erreicht, Kauf optional',
                text: 'In diesem Zyklus hast du schon ' + sumTxt + ' gekauft. Das Signal steht trotzdem auf Kaufen. Du kannst zusätzlich kaufen, musst aber nicht.' };
