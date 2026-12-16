@@ -278,10 +278,10 @@ function toast(text, kind, ms) {
 }
 
 /* ---------- Zeitfenster, Budget, Signal ---------- */
-/* Kaufzyklus: vom 15. eines Monats bis zum 15. des Folgemonats */
+/* Kaufzyklus: vom 16. eines Monats bis zum 15. des Folgemonats (23:59 Uhr) */
 function windowOf(d) {
   const y = d.getFullYear(), m = d.getMonth();
-  const start = d.getDate() >= 15 ? new Date(y, m, 15) : new Date(y, m - 1, 15);
+  const start = d.getDate() >= 16 ? new Date(y, m, 16) : new Date(y, m - 1, 16);
   const end = new Date(start.getFullYear(), start.getMonth() + 1, 15);
   return { key: ds(start), start, end };
 }
