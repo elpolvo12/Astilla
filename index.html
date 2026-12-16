@@ -592,8 +592,8 @@ function checkRows(a) {
 
 /* ---------- Ansichten ---------- */
 const pageHead = (t, right) => {
-  const st = S.settings, c = S.cache, when = (c.checkedAt || c.at) ? stamp(c.checkedAt || c.at) : '';
-  return '<div class="head"><div><h1>' + esc(t) + '</h1><div class="sub">' + esc(st.name || st.symbol) + (when ? ' · abgerufen ' + when : '') + '</div></div>' + (right || '') + '</div>';
+  const st = S.settings, c = S.cache, when = c.at ? stamp(c.at) : (c.checkedAt ? stamp(c.checkedAt) : '');
+  return '<div class="head"><div><h1>' + esc(t) + '</h1><div class="sub">' + esc(st.name || st.symbol) + (when ? ' · Stand ' + when : '') + '</div></div>' + (right || '') + '</div>';
 };
 const refreshBtn = () => '<button class="icon-btn' + (busy ? ' spin' : '') + '" data-a="refresh" aria-label="Kurse aktualisieren"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><polyline points="20,4 20,9 15,9"/></svg></button>';
 
